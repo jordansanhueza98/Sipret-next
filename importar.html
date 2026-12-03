@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIPRET · Importar datos</title>
+<style>
+  body { font-family: system-ui, Arial, sans-serif; background: #f3f6f3; color: #1f2d24; margin: 0; padding: 16px; }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { color: #2f6b45; font-size: 1.5rem; }
+  section { background: #fff; border: 1px solid #cfdccf; border-radius: 10px; padding: 16px; margin: 14px 0; }
+  h2 { font-size: 1.1rem; margin-top: 0; }
+  label { display: block; margin: 8px 0 4px; font-weight: 600; }
+  input[type=text], input[type=password] { width: 100%; max-width: 320px; padding: 8px; font-size: 1rem; border: 1px solid #9db39d; border-radius: 6px; }
+  button { background: #2f6b45; color: #fff; border: 0; border-radius: 6px; padding: 10px 16px; font-size: 1rem; cursor: pointer; margin: 8px 8px 0 0; }
+  button.sec { background: #5c6f62; }
+  button:disabled { opacity: .5; cursor: default; }
+  table { border-collapse: collapse; width: 100%; margin-top: 10px; font-size: .95rem; }
+  td, th { border-bottom: 1px solid #e0e8e0; padding: 6px; text-align: left; }
+  #log { white-space: pre-wrap; background: #14251a; color: #d8f0de; padding: 12px; border-radius: 8px; font-size: .9rem; max-height: 320px; overflow: auto; }
+  .ok { color: #1c7a3b; font-weight: 600; } .err { color: #b3261e; font-weight: 600; }
+  .hidden { display: none; }
+  small { color: #55665a; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SIPRET · Importar datos a Firebase</h1>
+  <p><small>Esta página lee los archivos .json que exportaste y los sube a tu base de datos. Los archivos no salen de tu computador, excepto hacia tu propio proyecto de Firebase.</small></p>
+
+  <section id="paso1">
+    <h2>1. Ingresar</h2>
+    <label for="usr">Usuario</label>
+    <input type="text" id="usr" value="admin" autocomplete="username">
+    <label for="pwd">Clave (mínimo 8 caracteres)</label>
+    <input type="password" id="pwd" autocomplete="current-password">
+    <div>
+      <button id="btnLogin">Ingresar</button>
+      <button id="btnBoot" class="sec">Crear administrador inicial (solo la primera vez)</button>
+    </div>
+    <p id="msg1"></p>
+  </section>
+
+  <section id="paso2" class="hidden">
+    <h2>2. Elegir los archivos .json</h2>
+    <p><small>Selecciona todos juntos (Ctrl+A dentro de la carpeta de la exportación). Los archivos Respaldos.json no se usan y se ignoran.</small></p>
+    <input type="file" id="files" multiple accept=".json">
+    <table id="tabla"></table>
+    <div>
+      <button id="btnProbar" class="sec" disabled>Probar sin subir</button>
+      <button id="btnSubir" disabled>Subir a Firebase</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Registro</h2>
+    <div id="log">Esperando…</div>
+  </section>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, doc, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyADo_hkhvVZlSEnNsjfrMF2sMdGpLMxWpI",
+  authDomain: "sipret-nuevo.firebaseapp.com",
+  projectId: "sipret-nuevo",
+  storageBucket: "sipret-nuevo.firebasestorage.app",
+  messagingSenderId: "865702746083",
+  appId: "1:865702746083:web:e2bf7dff2d01e7513972d6"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const $ = (id) => document.getElementById(id);
+const logEl = $('log');
+function log(t, cls) { logEl.textContent += (logEl.textContent === 'Esperando…' ? '' : '\n') + t; if (logEl.textContent.startsWith('\n')) logEl.textContent = logEl.textContent.slice(1); logEl.scrollTop = logEl.scrollHeight; }
+const mail = (u) => String(u).trim().toLowerCase() + '@sipret.app';
+
+// ---------- Mapa hoja -> colección ----------
+const MAPA = {
+  Config:             { col: 'config',          id: r => r.key },
+  Programas:          { col: 'programas',       id: r => r.id },
+  Programa:           { col: 'salidas',         id: r => r.id },
+  Progreso:           { col: 'progreso',        id: r => r.id },
+  S13:                { col: 's13',             id: r => r.id },
+  Capitanes:          { col: 'capitanes',       id: r => r.id },
+  Puntos:             { col: 'puntos',          id: r => r.id },
+  Territorios:        { col: 'territorios',     id: r => r.territorio },
+  NoPasar:            { col: 'noPasar',         id: r => r.id },
+  PredicacionPublica: { col: 'publica',         id: r => r.id },
+  PublicaNombres:     { col: 'publicaNombres',  id: r => r.id },
+  PublicaLugares:     { col: 'publicaLugares',  id: r => r.id },
+  Historial:          { col: 'historial',       id: r => r.id },
+  Feriados:           { col: 'feriados',        id: r => r.fecha },
+  Papelera:           { col: 'papelera',        id: r => r.id },
+  Log:                { col: 'log',             id: (r, i) => String(r.timestamp || '') + '_' + i }
+};
+const BOOLS = new Set(['registrado', 'visitado', 'recovered', 'autoFinal', 'zoomLunes', 'zoomJueves']);
+
+function normValue(k, v) {
+  if (typeof v === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}T00:00:00$/.test(v)) return v.slice(0, 10);          // fecha sin hora
+    const h = v.match(/^1899-12-30T(\d{2}:\d{2}):\d{2}$/);                       // hora suelta de la planilla
+    if (h) return h[1];
+    if (BOOLS.has(k)) { if (/^true$/i.test(v)) return true; if (/^false$/i.test(v)) return false; }
+  }
+  return v;
+}
+function normRow(row) {
+  const o = {};
+  Object.keys(row).forEach(k => { if (k) o[k] = normValue(k, row[k]); });
+  return o;
+}
+function safeId(x) { return String(x).replace(/\//g, '_').trim(); }
+
+// ---------- Leer archivos ----------
+let paquetes = [];   // {col, docs:[{id,data}], origen}
+let usuariosPend = [];
+
+async function leerArchivos(fileList) {
+  paquetes = []; usuariosPend = [];
+  const filas = [];
+  for (const f of fileList) {
+    let j;
+    try { j = JSON.parse(await f.text()); } catch (e) { log('No se pudo leer ' + f.name); continue; }
+    if (j.usuarios) {
+      usuariosPend = j.usuarios.map(u => ({ id: safeId(u.username), data: { ...u, pendiente: true } }));
+      filas.push(['usuarios.json', 'usuariosPendientes', usuariosPend.length]);
+      continue;
+    }
+    const m = MAPA[j.hoja];
+    if (!m) { if (j.hoja) log('Se ignora ' + j.hoja + ' (no se migra).'); continue; }
+    let rows = j.filas || [];
+    if (j.hoja === 'Log') {
+      const limite = Date.now() - 90 * 86400000;
+      rows = rows.filter(r => Date.parse(r.timestamp) >= limite);
+    }
+    const docs = [];
+    rows.forEach((r, i) => {
+      const id = safeId(m.id(r, i));
+      if (!id) return;
+      docs.push({ id, data: normRow(r) });
+    });
+    paquetes.push({ col: m.col, docs, origen: j.hoja });
+    filas.push([j.hoja + '.json', m.col, docs.length]);
+  }
+  const t = $('tabla');
+  t.innerHTML = '<tr><th>Archivo</th><th>Colección</th><th>Documentos</th></tr>' +
+    filas.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+  const total = filas.reduce((a, r) => a + r[2], 0);
+  log('Archivos listos: ' + filas.length + ' · documentos a subir: ' + total);
+  $('btnProbar').disabled = $('btnSubir').disabled = !filas.length;
+}
+
+async function subir(real) {
+  $('btnSubir').disabled = $('btnProbar').disabled = true;
+  const todos = paquetes.map(p => ({ col: p.col, docs: p.docs })).concat(usuariosPend.length ? [{ col: 'usuariosPendientes', docs: usuariosPend }] : []);
+  let hechos = 0;
+  try {
+    for (const p of todos) {
+      for (let i = 0; i < p.docs.length; i += 400) {
+        const trozo = p.docs.slice(i, i + 400);
+        if (real) {
+          const b = writeBatch(db);
+          trozo.forEach(d => b.set(doc(db, p.col, d.id), d.data));
+          await b.commit();
+        }
+        hechos += trozo.length;
+        log((real ? 'Subido ' : 'Probado ') + p.col + ': ' + Math.min(i + 400, p.docs.length) + '/' + p.docs.length);
+      }
+    }
+    log((real ? 'LISTO. ' : 'Prueba terminada. ') + hechos + ' documentos ' + (real ? 'subidos.' : 'revisados (no se subió nada).'));
+  } catch (e) {
+    log('ERROR: ' + (e.code || '') + ' ' + e.message);
+  }
+  $('btnSubir').disabled = $('btnProbar').disabled = false;
+}
+
+// ---------- Sesión ----------
+function errTxt(e) {
+  const c = e.code || '';
+  if (c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found')) return 'Usuario o clave incorrectos.';
+  if (c.includes('email-already-in-use')) return 'Ese usuario ya existe. Usa "Ingresar".';
+  if (c.includes('weak-password')) return 'La clave es muy corta (mínimo 8 caracteres).';
+  if (c.includes('permission-denied')) return 'Sin permiso: el administrador inicial ya fue creado o las reglas no están publicadas.';
+  return (c + ' ' + e.message).trim();
+}
+
+$('btnLogin').onclick = async () => {
+  $('msg1').textContent = '';
+  try { await signInWithEmailAndPassword(auth, mail($('usr').value), $('pwd').value); }
+  catch (e) { $('msg1').innerHTML = '<span class="err">' + errTxt(e) + '</span>'; }
+};
+
+$('btnBoot').onclick = async () => {
+  $('msg1').textContent = '';
+  const u = $('usr').value.trim().toLowerCase(), p = $('pwd').value;
+  if (p.length < 8) { $('msg1').innerHTML = '<span class="err">La clave debe tener al menos 8 caracteres.</span>'; return; }
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, mail(u), p);
+    const b = writeBatch(db);
+    b.set(doc(db, 'usuarios', cred.user.uid), { username: u, name: 'Administrador', capitan: '', role: 'admin', active: true, createdAt: new Date().toISOString(), lastLogin: '' });
+    b.set(doc(db, 'meta', 'bootstrap'), { creadoPor: u, at: new Date().toISOString() });
+    await b.commit();
+    log('Administrador "' + u + '" creado.');
+  } catch (e) { $('msg1').innerHTML = '<span class="err">' + errTxt(e) + '</span>'; }
+};
+
+onAuthStateChanged(auth, (user) => {
+  if (user) {
+    $('paso2').classList.remove('hidden');
+    $('msg1').innerHTML = '<span class="ok">Sesión iniciada como ' + user.email + '</span>';
+    log('Sesión iniciada.');
+  } else {
+    $('paso2').classList.add('hidden');
+  }
+});
+
+$('files').onchange = (e) => leerArchivos(e.target.files);
+$('btnProbar').onclick = () => subir(false);
+$('btnSubir').onclick = () => subir(true);
+</script>
+</body>
+</html>
