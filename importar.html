@@ -143,7 +143,7 @@ async function leerArchivos(fileList) {
     rows.forEach((r, i) => {
       const id = safeId(m.id(r, i));
       if (!id) return;
-      docs.push({ id, data: normRow(r) });
+      docs.push({ id, data: Object.assign(normRow(r), { _n: i }) });   // _n conserva el orden original de la hoja
     });
     paquetes.push({ col: m.col, docs, origen: j.hoja });
     filas.push([j.hoja + '.json', m.col, docs.length]);
